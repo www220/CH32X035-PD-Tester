@@ -45,7 +45,8 @@ typedef struct {
     uint8_t qc_voltage;             // QC 电压档位
     uint8_t rotate_mode;            // 当前旋转模式
     uint16_t voltage;               // 当前协商电压
-    uint8_t rsv[8];                 // 保留字段
+    uint8_t emarker_type;           // EMARKER类型
+    uint8_t rsv[7];                 // 保留字段
     float vbus_calc_point[8];       // 校准的电压数据
     uint32_t save_state_crc;        // CRC32校验数据
 } save_state_t;
@@ -58,7 +59,10 @@ uint32_t CRC32_Calculate(const uint8_t *data, int len);
 // 0x4      表示输出状态有变化点击按键应该修改变化
 // 0x8      表示已经同步flash诱骗状态
 // 0x10     表示旋转状态
+// 0x20     表示EMARKER状态
 extern uint32_t save_state_flag;
+extern uint8_t emarker_type;
+extern uint8_t emarker_max;
 
 /**
  * @brief 初始化控制层

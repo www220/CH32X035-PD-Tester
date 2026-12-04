@@ -113,7 +113,7 @@ static void usbpd_sink_state_reset(void) {
     pd_control_g.mipps_timeout_timer = 0;
 
     pd_control_g.port_data_role = 0;
-    pd_control_g.mipps_is_drswap_requested = 0;
+    pd_control_g.mipps_is_drswap_requested = false;
     pd_control_g.mipps_type = 0;
 }
 
@@ -146,7 +146,7 @@ static void usbpd_sink_soft_reset_recover(void) {
     pd_control_g.epr_keepalive_timer = 0;
     pd_control_g.pps_periodic_timer = 0;
     pd_control_g.mipps_timeout_timer = 0;
-    pd_control_g.mipps_is_drswap_requested = 0;
+    pd_control_g.mipps_is_drswap_requested = false;
     pd_control_g.mipps_type = 0;
 }
 
@@ -649,6 +649,8 @@ static void usbpd_sink_pdos_analyse(const uint32_t *pdos, uint8_t pdo_count, boo
                 pdo->fixed.epr_capable = pdo_parser.Fixed.EPRCapable;
                 // 明显这个是个电脑的PD就不要再申请小米的pps了
                 if (voltage >= 18900 && voltage <= 19900) pd_control_g.mipps_is_drswap_requested = true;
+                // 小米的充电头不支持12V不要再申请小米的pps了
+                else if (voltage >= 11900 && voltage <= 12100) pd_control_g.mipps_is_drswap_requested = true;
 
                 pd_printf("%s Fixed: %dmV, %dmA%s\n", voltage <= 20000 ? "SPR" : "EPR", voltage, current, pdo_parser.Fixed.EPRCapable ? " (EPR Capable)" : "");
                 break;
@@ -1380,11 +1382,13 @@ static void usbpd_sink_protocol_analysis_sop0(const uint8_t *rx_buffer, uint8_t 
  * @brief 解析 PD SOP1 数据包，并回复 GoodCRC
  * @note 需在 USBPD_IRQHandler 中调用
  */
+extern uint8_t emarker_type;
 static void usbpd_sink_protocol_analysis_sop1(const uint8_t *rx_buffer, uint8_t rx_length) {
 #ifdef CONFIG_EMARKER_ENABLE
     // Header
     USBPD_MessageHeader_t header = {0};
     header.d16 = *(uint16_t *)rx_buffer;
+    if (!emarker_type) return;
 
     // 如果当前收到消息非 GoodCRC，则需先回复 GoodCRC
     bool is_goodcrc_msg = (header.MessageHeader.Extended == 0) &&
@@ -1495,6 +1499,13 @@ static void usbpd_sink_protocol_analysis_sop1(const uint8_t *rx_buffer, uint8_t 
 
                                 *(uint32_t *)&usbpd_tx_buffer[18] = vdo.d32;
 
+                                if (emarker_type == 2) {
+                                    // C170
+                                    *(uint32_t *)&usbpd_tx_buffer[6] = 0x180017EF;   // ID Header VDO
+                                    *(uint32_t *)&usbpd_tx_buffer[10] = 0x00000000;  // Cert Stat VDO
+                                    *(uint32_t *)&usbpd_tx_buffer[14] = 0xA5740000;  // Product VDO
+                                }
+
                                 // pd_printf("PassiveCableVDO:\n");
                                 // pd_printf("  USBHighestSpeed: %d\n", vdo.PassiveCableVDO.USBHighestSpeed);
                                 // pd_printf("  VBUSCurrentHandling: %d\n", vdo.PassiveCableVDO.VBUSCurrentHandling);
@@ -1596,6 +1607,10 @@ void TIM3_IRQHandler(void) {
         if (pd_control_g.mipps_timeout_timer >= tMIPPS_Timeout) {
             pd_printf("MIPPS VDM WAIT timeout in state %d, jumping to next state\n", pd_control_g.pd_state);
             pd_control_g.pd_state = PD_STATE_IDLE;
+            pd_control_g.mipps_timeout_timer = 0;
+        } else if (pd_control_g.mipps_timeout_timer >= tMIPPS_Timeout/2 && pd_control_g.pd_state == MIPPS_STATE_WAIT_VDM_6) {
+            pd_printf("MIPPS VDM6 WAIT timeout, jumping to SRC_CAP\n");
+            pd_control_g.pd_state = MIPPS_STATE_SEND_GET_SRC_CAP;
             pd_control_g.mipps_timeout_timer = 0;
         }
     } else {

@@ -5,6 +5,8 @@
 #include "qc.h"
 #include "adc.h"
 
+uint8_t emarker_type;
+uint8_t emarker_max = 3;
 uint32_t save_state_flag;
 static uint8_t flash_buf[256];
 save_state_t* g_save_state = (save_state_t*)flash_buf;
@@ -177,6 +179,8 @@ void app_control_init(void) {
 
     // 检测启动模式
     g_power_state.power_mode = POWER_MODE_NONE;
+    emarker_type = g_save_state->emarker_type;
+    if (emarker_type >= emarker_max) emarker_type = 0;
 
     // 初始化 PD Sink
     usbpd_sink_init();
@@ -448,6 +452,13 @@ static void handle_down_double_click(void) {
     // 检查是否为 APDO
     if (!is_apdo(g_power_state.pd_position)) {
         LOG("Select PDO is not APDO, cannot enter edit mode\n");
+        // 不在调试状态，不在输出状态，切换EMARKER类型
+        if (!(save_state_flag & 0x1) && !(save_state_flag &0x2)) {
+            emarker_type = (emarker_type + 1) % emarker_max;
+            // 写入flash参数
+            save_state_flag |= 0x20;
+            Flash_Write_State();
+        }
         return;
     }
 
@@ -712,7 +723,7 @@ void Flash_Write_State(void)
     uint32_t address = FLASH_BASE + 0xC000 - 256;
     // 存储当前的诱骗数据
     power_state_t state = app_control_get_power_state();
-    if (state.power_mode != POWER_MODE_NONE) {
+    if (state.power_mode != POWER_MODE_NONE && !(save_state_flag & 0x20)) {
         // 工作在诱骗状态才能存储
         g_save_state->power_mode = state.power_mode;
         g_save_state->is_epr_ready = state.is_epr_ready;
@@ -742,6 +753,8 @@ void Flash_Write_State(void)
             break;
         }
     }
+    save_state_flag &= ~0x20;
+    g_save_state->emarker_type = emarker_type;
     g_save_state->save_state_crc = CRC32_Calculate(flash_buf, sizeof(save_state_t) - 4);
     FLASH_Unlock_Fast();
     FLASH_ErasePage_Fast(address);
